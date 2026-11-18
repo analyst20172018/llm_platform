@@ -406,6 +406,41 @@ models:
         request_key: reasoning.effort
     visible: true
 
+  - name: gemini-4-neon
+    display_name: Gemini 4 Neon
+    adapter: GoogleAdapter
+    uses_thinking_level: true
+    pricing:
+      input: 3 # USD/1M tokens
+      cached_input: 0.075 # USD/1M tokens (implicit caching)
+      output: 15 # USD/1M tokens, including thinking
+    context_window: 1_048_576 # Shared by input, thinking, and output
+    inputs:
+      - text
+      - image
+      - audio
+      - video
+      - pdf
+    outputs:
+      - text
+    additional_parameters:
+      max_tokens:
+        <<: *param_max_output_tokens
+        default: 65_536
+      function_calling: *param_function_calling
+      web_search: *param_web_search
+      code_execution: *param_code_execution
+      url_context: *param_url_context
+      structured_output: *param_structured_output
+      reasoning_effort:
+        type: enum
+        options: [low, medium, high, xhigh]
+        default: low # Platform default; Google's default is high
+        ui: select
+        label: Reasoning
+        request_key: reasoning.effort
+    visible: true
+
   - name: gemini-4-hydrogen
     display_name: Gemini 4 Hydrogen
     adapter: GoogleAdapter
