@@ -1,7 +1,9 @@
 import functools
 import yaml
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
+
+Operation = Literal["chat", "decision"]
 
 class Model:
 
@@ -112,6 +114,17 @@ class Model:
     def adapter(self) -> str:
         return self.model_config_data.get('adapter', None)
 
+    def for_operation(self, operation: Operation) -> "Model | None":
+        """Return the catalog settings for one operation, including a dual-use model's override."""
+        if operation not in ("chat", "decision"):
+            raise ValueError(f"Unknown model operation: {operation}")
+        if self.model_config_data.get("operation", "chat") == operation:
+            return self
+        if operation == "decision" and (settings := self.model_config_data.get("decision")):
+            return Model({"name": self.name, "display_name": self.display_name,
+                          "operation": "decision", **settings})
+        return None
+
     @property
     def max_tokens(self) -> int:
         parameter_definition = self.get_parameter("max_tokens")
@@ -190,30 +203,25 @@ class ModelConfig:
     def load_model_config():
         return _load_model_config_cached()
 
-    def model_names(self) -> List[str]:
-        """Get the list of all the models"""
-        model_names = []
-        for each_model in self.model_config['models']:
-            model_names.append(each_model['name'])
-        return model_names
+    def model_names(self, *, operation: Operation = "chat") -> List[str]:
+        return [model.name for model in self.models(operation=operation)]
 
-    def models(self, visible_only: bool = False) -> List[Model]:
-        """Return Model wrappers for config entries, optionally filtering visibility."""
-        models = [Model(each_model) for each_model in self.model_config['models']]
-        if not visible_only:
-            return models
-        return [model for model in models if model.visible]
+    def models(self, visible_only: bool = False, *, operation: Operation = "chat") -> List[Model]:
+        """List models and their settings for the requested operation in catalog order."""
+        models = []
+        for raw in self.model_config["models"]:
+            model = Model(raw).for_operation(operation)
+            if model is not None and (not visible_only or model.visible):
+                models.append(model)
+        return models
 
-    def group_models_by_adapter(self, visible_only: bool = True) -> List[Dict[str, List[Model]]]:
+    def group_models_by_adapter(self, visible_only: bool = True, *,
+                                operation: Operation = "chat") -> List[Dict[str, List[Model]]]:
         """Return models grouped by adapter while preserving YAML ordering."""
         groups: List[Dict[str, List[Model]]] = []
         adapter_to_group: Dict[str, Dict[str, List[Model]]] = {}
 
-        for raw_model in self.model_config['models']:
-            model = Model(raw_model)
-            if visible_only and not model.visible:
-                continue
-
+        for model in self.models(visible_only, operation=operation):
             adapter_key = model.adapter or 'Unknown'
 
             if adapter_key not in adapter_to_group:

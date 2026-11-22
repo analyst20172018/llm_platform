@@ -1,11 +1,12 @@
 # LLM Platform Technical Documentation
 
-Version: 2026-11-06
+Version: 2026-11-22
 Source of truth: current implementation in this repository (`core/`, `adapters/`, `services/`, `helpers/`, `tools/`, `models_config.yaml`)
 
 ## 1. Purpose and scope
 This project is a provider-agnostic Python platform for:
 - Multi-provider LLM text interactions through one facade (`APIHandler`)
+- Stateless evaluations of named decision questions through the same facade
 - Tool/function calling during conversations
 - Multimodal input handling (text, images, audio, PDF, Excel, Word, PowerPoint, video)
 - Provider-specific image, audio, document, and video input handling
@@ -25,6 +26,7 @@ Main runtime flow:
 
 Primary modules:
 - `core/llm_handler.py`: orchestration facade and entrypoint
+- `decisions.py` provides the public question, answer, and result types. `adapters/decision_adapter.py` defines the decision adapter contract. The three decision adapters own their provider payloads and SDK calls.
 - `core/parameter_normalizer.py`: `ParameterNormalizer` — normalizes `additional_parameters` against a model's YAML schema (extracted from the facade)
 - `exceptions.py`: public `RequestValidationError(ValueError)` for configuration failures, with a machine-readable code and parameter names
 - `adapters/adapter_base.py`: `AdapterBase` contract plus provider-agnostic helpers shared by the adapters (parameter merge, usage extraction, callable→JSON-schema, tool-name resolution `_tool_name`, content-block formatting, PDF/tool-round constants). `load_dotenv()` runs once at module import (not per adapter construction)
@@ -55,6 +57,8 @@ File: `core/llm_handler.py`
 - `request_async(...) -> Message`
 - `request_llm(...) -> Message` (internal/public dispatch, no user-message append)
 - `request_llm_async(...) -> Message`
+- `decide(model, input, questions, *, files=None) -> DecisionResult`
+- `decide_async(model, input, questions, *, files=None) -> DecisionResult` (awaitable)
 - `calculate_tokens(text) -> {'bytes': int, 'tokens': int}` (tiktoken `cl100k_base`)
 
 ### 3.3 Adapter resolution
@@ -93,6 +97,22 @@ Normalization runs exactly once per call through `_prepare_request`, shared by `
 Friendly `reasoning_mode` and supported nested `reasoning: {mode: ...}` forms receive the same validation after defaults, key mapping, and filtering. Existing mapping precedence is preserved: an explicit friendly value overrides its nested destination. Numeric string counts such as `"3"` work. Zero or omitted agents allow Pro; Standard or omitted mode allows positive agent counts. Omitted reasoning mode remains unsent, preserving the provider's Standard default. The catalog retains both independent settings (`standard`/`pro` and agent choices `0`/`2`/`3`). Maximum reasoning effort, high verbosity, and web search remain available with valid combinations.
 
 Rejection raises `RequestValidationError` (§12) before provider I/O or conversation mutation: no user or assistant message, usage update, or continuation checkpoint change. No fallback changes the mode, agents, or model. Offline regression coverage is in `tests/test_openai_parameter_validation.py`; provider clients are mocked rather than called live.
+
+### 3.6 Decision models
+
+The facade resolves adapters by model and operation. Chat is the default catalog operation, including for existing callers of `get_adapter()`, `model_names()`, `models()`, and `group_models_by_adapter()`. Pass `operation="decision"` to these methods for decision routes. Decision-only YAML entries declare `operation: decision`. The existing `gpt-6-luna` entry also declares a nested `decision` configuration with its own adapter, inputs, outputs, and question types. The model ID is unique in the catalog.
+
+Each decision call validates explicit input, names, question types, and attachment compatibility. The selected adapter sends one evaluation containing all questions. The result belongs to that call. Chat messages, checkpoints, and conversation usage are independent of decision calls. A mismatched operation raises `RequestValidationError` before chat history changes or provider I/O.
+
+Import `NoulQuestion`, `ChoiceQuestion`, `ScoreQuestion`, and `BoxQuestion` from `llm_platform.decisions`. A question map can also contain dictionaries with the corresponding `type` discriminator. Both public methods accept text, JSON objects or arrays, and optional files. Pass `None` with attachments for files-only input. A list is always JSON evidence. Questions use text instructions, choice criteria map labels to descriptions, and score criteria list the levels in ascending order.
+
+| Model and adapter | Translation |
+| --- | --- |
+| `gpt-6-luna` · `OpenAIDecisionAdapter` | Calls `client.decisions.create` with named questions in an array. Maps `noul` to `predicate`, IDs answers by name, and retains per-question refusals. Sends JSON objects and arrays of objects in `input_json`. Other arrays are encoded as JSON text. Supports text files and images. [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) |
+| `gemini-decision-1` · `GoogleDecisionAdapter` | Calls `client.decisions.create` with keyed questions and explicit input. JSON becomes text. PDFs, images, audio and video use inline content blocks. A provider-reported input block produces a refusal for each requested question. Google client construction and file encoding are shared with the Interactions adapter in `google_common.py`. [Google Decisions](https://aistudio.google.com/docs/decisions-api) |
+| `jev-latest` · `TypeSafeDecisionAdapter` | Calls `system_one` with state and keyed questions. With attachments, state contains `files` and any supplied `input`. Each file carries its name and text or image. PNG and JPEG attachments enable TypeSafe's image header. Jev 1.14 also supports `box` questions on images. [TypeSafe System One](https://docs.typesafe.ai/api/system-one) · [Jev images](https://docs.typesafe.ai/images) |
+
+`DecisionResult.answers` is keyed by the original question name. A yes/no answer carries the probability of yes and optional native confidence. A choice carries the selected label and distribution. A score carries a fractional score, distribution, and integer-keyed rubric legend. A box carries normalized coordinates and nullable confidence. Callers can branch on `answer.type == "refusal"` for a declined question. The facade checks answer IDs and question types before returning results. `model` records the resolved model where available, and `usage` carries provider-reported counts with common `input_tokens` and `output_tokens` keys when supplied. Decision tests intercept provider SDK transports, including sync and async calls.
 
 ## 4. Conversation domain model
 File: `services/conversation.py`
@@ -414,6 +434,7 @@ Current code expects:
 - `OPENAI_API_KEY` (OpenAI SDK default)
 - `ANTHROPIC_API_KEY`
 - `GOOGLE_GEMINI_API_KEY`
+- `TYPESAFE_API_KEY` for Jev decisions
 - `XAI_API_KEY`
 - `DEEPSEEK_API_KEY`
 - `OPENROUTER_API_KEY`
@@ -430,11 +451,11 @@ Important: current `README.md` and some older docs list different variable names
 
 ## 11. Dependencies
 From `requirements.txt`:
-- Provider SDKs: `openai`, `anthropic`, `google-genai`, `mistralai`, `xai_sdk`, `zai-sdk`
+- Provider SDKs: `openai`, `anthropic`, `google-genai`, `typesafe-sdk`, `mistralai`, `xai_sdk`, `zai-sdk`
 - Data/media: `pandas`, `pillow`, `PyPDF2`, `pydub`, `lxml`
 - Tooling and support: `pydantic`, `python-dotenv`, `PyYAML`, `requests`, `tiktoken`, `loguru`, `rich`, `praw`
 
-Provider requirements have tested lower bounds. `constraints-tested.txt` pins the complete installed runtime/test dependency closure for Windows CPython 3.12: OpenAI 3.9.0, Anthropic 1.4.0, google-genai 2.22.0, Mistral 2.9.4, xai-sdk 1.19.0, zai-sdk 0.2.3, and openai-agents 0.22.1. These are tested baselines, not claims about the earliest compatible versions. Anthropic 1.4.0 uses `httpx2`; OpenAI uses `httpx`. Both transports are included. Install with `python -m pip install -r requirements-test.txt -c constraints-tested.txt`; deployments may use `requirements.txt` with the same constraints. Revalidate the dependency closure on other platforms/Python versions.
+`constraints-tested.txt` pins the Windows CPython 3.12 dependencies. Decision integrations use OpenAI 3.57.0, google-genai 3.6.1 and typesafe-sdk 0.7.5. The snapshot also includes Anthropic 1.4.0, Mistral 2.9.4, xai-sdk 1.19.0, zai-sdk 0.2.3 and openai-agents 0.22.1. Install with `python -m pip install -r requirements-test.txt -c constraints-tested.txt`. Deployments can use `requirements.txt` with the same constraints.
 
 `tests/test_provider_modernization.py` checks actual SDK serialization through intercepted HTTP transports, cache persistence/accounting, gateway auth/discovery/tool continuation, and live-runner failure behavior. Existing lifecycle tests exercise the new Claude tool builder across streaming and pause paths. These tests do not establish live acceptance. `scripts/provider_smoke.py` requires one explicit `--run-live` scenario and a report path; no provider calls run on import or pytest collection. It uses public synthetic inputs, capped output tokens, disabled SDK retries, and 60-second transport/orchestration timeouts. Reports contain model/SDK identity, constraint fingerprint, response IDs, usage, and pass/fail status; they retain completed responses on failure and omit provider exception bodies. See [provider feature rollout](provider_feature_rollout.md) for commands and the required pre-deployment checks.
 
@@ -506,7 +527,7 @@ The facade performs the same preparation and validation before appending user in
 ## 16. Self-improving agents: Archon pipeline
 File: `self_improving_agents/archon.py`
 
-An implementation of the Archon inference-time architecture ("Archon: An Architecture Search Framework for Inference-Time Techniques", PDF in `docs/`). Instead of one LLM call, a prompt flows through a pipeline of LLM components that generate, critique, filter, and merge candidate answers. Every LLM call goes through the platform facade (`APIHandler`), so any model in `models_config.yaml` can play any role.
+An implementation of the Archon inference-time architecture ("Archon: An Architecture Search Framework for Inference-Time Techniques", PDF in `docs/`). A prompt flows through a pipeline of LLM components that generate, critique, filter, and merge candidate answers. Each component calls a chat model through `APIHandler.request_async`.
 
 - `Archon(generator_models, fuser_model, critic_model=None, ranker_model=None, verifier_model=None, unit_test_model=None, samples_per_generator=1, top_k=3, num_unit_tests=5, system_prompt=...)` — pipeline configuration; each optional component is enabled by supplying a model name for it.
 - `generate(prompt, files=None, generator_parameters=None) -> ArchonResult` (sync wrapper over `asyncio.run`) and `generate_async(...)` for callers already inside an event loop.

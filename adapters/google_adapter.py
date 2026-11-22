@@ -4,7 +4,6 @@ import copy
 import io
 import inspect
 import json
-import os
 import time
 from typing import Any, Callable, Dict, List, Tuple
 from loguru import logger
@@ -12,14 +11,12 @@ from pydantic import TypeAdapter
 
 from .response_metadata import google_metadata, result_status
 from .adapter_base import AdapterBase, MAX_TOOL_ROUNDS
+from .google_common import build_google_client, google_file_content
 from .serializers import provider_dump, missing_continuation
 from llm_platform.services.conversation import (Conversation, FunctionCall,
                                                 FunctionResponse, Message,
                                                 ThinkingResponse)
-from llm_platform.services.files import (AudioFile, BaseFile, DocumentFile,
-                                         TextDocumentFile, PDFDocumentFile,
-                                         ExcelDocumentFile, WordDocumentFile, PowerPointDocumentFile,
-                                         MediaFile, ImageFile, VideoFile)
+from llm_platform.services.files import BaseFile, DocumentFile, ImageFile, MediaFile, PDFDocumentFile
 from llm_platform.tools.base import BaseTool
 from llm_platform.types import AdditionalParameters
 
@@ -57,12 +54,7 @@ class GoogleAdapter(AdapterBase):
         "agent_config",
     }
 
-    def _build_client(self):
-        api_key = os.getenv('GOOGLE_GEMINI_API_KEY')
-        if not api_key:
-            raise ValueError("GOOGLE_GEMINI_API_KEY environment variable not set.")
-        from google import genai
-        return genai.Client(api_key=api_key, http_options={'api_version': 'v1beta'})
+    _build_client = staticmethod(build_google_client)
 
     @property
     def async_client(self):
@@ -79,38 +71,10 @@ class GoogleAdapter(AdapterBase):
         return file.mime_type
 
     def _convert_file_to_interaction_content(self, file: BaseFile) -> Dict:
-        if isinstance(file, ImageFile):
-            return {
-                "type": "image",
-                "data": file.base64,
-                "mime_type": self._file_mime_type(file),
-            }
-        if isinstance(file, AudioFile):
-            return {
-                "type": "audio",
-                "data": file.base64,
-                "mime_type": self._file_mime_type(file),
-            }
-        if isinstance(file, VideoFile):
-            return {
-                "type": "video",
-                "data": file.base64,
-                "mime_type": self._file_mime_type(file),
-            }
         if isinstance(file, PDFDocumentFile):
             if file.size > self.PDF_MAX_BYTES or file.number_of_pages > self.PDF_MAX_PAGES:
                 raise ValueError(f"PDF '{file.name}' exceeds Gemini's 50 MB / 1,000 page limit.")
-            return {
-                "type": "document",
-                "data": file.base64,
-                "mime_type": self._file_mime_type(file),
-            }
-        if isinstance(file, (TextDocumentFile, ExcelDocumentFile, WordDocumentFile, PowerPointDocumentFile)):
-            return {
-                "type": "text",
-                "text": f'<document name="{file.name}">{file.text}</document>',
-            }
-        raise TypeError(f"Unsupported file type for Gemini Interactions API: {type(file).__name__}")
+        return google_file_content(file, mime_type=self._file_mime_type, api="Gemini Interactions API")
 
     # ------------------------------------------------------------------
     # Conversation → input array

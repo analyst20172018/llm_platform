@@ -9,6 +9,7 @@
 - [Repository Layout](#repository-layout)
 - [Getting Started](#getting-started)
 - [Quickstart](#quickstart)
+- [Decision models](#decision-models)
 - [Core Concepts](#core-concepts)
 - [Working with Files](#working-with-files)
 - [Function and Tool Calling](#function-and-tool-calling)
@@ -94,6 +95,7 @@ Populate a `.env` file (or export variables in your shell) with the provider cre
 OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 GOOGLE_GEMINI_API_KEY=...
+TYPESAFE_API_KEY=...
 DEEPSEEK_API_KEY=...
 XAI_API_KEY=...
 OPENROUTER_API_KEY=...
@@ -130,6 +132,36 @@ result = handler.request(
 
 print(result.content)
 ```
+
+### Decision models
+
+`APIHandler.decide()` and `await APIHandler.decide_async()` evaluate named questions against input supplied for that call. Use `gpt-6-luna` (OpenAI), `gemini-decision-1` (Google), or `jev-latest` (TypeSafe). Each supports yes/no probabilities, choices, and rubric scores. The decision result is independent of the handler's chat history.
+
+```python
+from llm_platform.core.llm_handler import APIHandler
+from llm_platform.decisions import ChoiceQuestion, NoulQuestion
+
+result = APIHandler().decide(
+    model="gpt-6-luna",
+    input={"ticket": "My card was charged twice."},
+    questions={
+        "duplicate": NoulQuestion(instructions="Does the customer report a duplicate charge?"),
+        "queue": ChoiceQuestion(
+            instructions="Which team should handle this ticket?",
+            criteria={"billing": "Charges and refunds", "support": "Product issues"},
+        ),
+    },
+)
+queue = result.answers["queue"]
+if queue.type == "choice":
+    print(queue.choice, queue.probabilities)
+elif queue.type == "refusal":
+    print("Queue decision declined")
+```
+
+Read a yes/no answer's `.noul` for the probability of yes. A score answer carries a fractional `.score`, per-level probabilities, and a `.legend` keyed by integer level. Confidence is provider-reported and may be absent. Token counts are available in `result.usage`.
+
+Pass local attachments with `files=[...]`. Set `input=None` for a files-only request. All three support text files and images. Google also accepts local PDFs, audio, and video. Jev supports `BoxQuestion` for locating an object in a PNG or JPEG. List models for a decision picker with `handler.model_config.models(operation="decision")`.
 
 ### Switching models mid-conversation
 ```python

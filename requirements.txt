@@ -1,8 +1,8 @@
 protobuf
 anthropic
 openai-agents
-openai
-google-genai
+openai>=3.57.0
+google-genai>=3.6.1
 mistralai
 xai_sdk
 zai-sdk
@@ -21,5 +21,5 @@ rich
 tiktoken
 loguru
 paramiko
-typesafe-sdk
+typesafe-sdk>=0.7.5
 Brotli

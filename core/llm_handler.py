@@ -5,9 +5,11 @@ import tiktoken
 from loguru import logger
 
 from llm_platform.core.parameter_normalizer import ParameterNormalizer
-from llm_platform.helpers.model_config import ModelConfig
+from llm_platform.decisions import DecisionInput, DecisionQuestion, DecisionResult, validate_input, validate_questions
+from llm_platform.exceptions import RequestValidationError
+from llm_platform.helpers.model_config import Model, ModelConfig, Operation
 from llm_platform.services.conversation import Conversation, Message
-from llm_platform.services.files import BaseFile, ImageFile, PDFDocumentFile
+from llm_platform.services.files import AudioFile, BaseFile, ImageFile, PDFDocumentFile, TextDocumentFile, VideoFile
 from llm_platform.tools.base import BaseTool
 from llm_platform.types import AdditionalParameters
 
@@ -27,6 +29,9 @@ ADAPTER_IMPORT_PATHS = {
     "ZaiAdapter": "llm_platform.adapters.zai_adapter:ZaiAdapter",
     "KimiAdapter": "llm_platform.adapters.kimi_adapter:KimiAdapter",
     "VeniceAdapter": "llm_platform.adapters.venice_adapter:VeniceAdapter",
+    "GoogleDecisionAdapter": "llm_platform.adapters.google_decision_adapter:GoogleDecisionAdapter",
+    "OpenAIDecisionAdapter": "llm_platform.adapters.openai_decision_adapter:OpenAIDecisionAdapter",
+    "TypeSafeDecisionAdapter": "llm_platform.adapters.typesafe_decision_adapter:TypeSafeDecisionAdapter",
 }
 
 class APIHandler:
@@ -75,20 +80,55 @@ class APIHandler:
 
         return self.adapters[adapter_name]
     
-    def get_adapter(self, model_name: str) -> Any:
-        """
-        Get the appropriate adapter for the given model name.
-
-        Args:
-            model_name (str): The name of the model.
-
-        Returns:
-            Any: The adapter for the specified model.
-        """
+    def _model_for_operation(self, model_name: str, operation: Operation) -> Model:
         model_object = self.model_config[model_name]
         if model_object is None:
             raise ValueError(f"Model '{model_name}' is not defined in models_config.yaml")
-        return self._lazy_initialization_of_adapter(model_object.adapter)
+        settings = model_object.for_operation(operation)
+        if settings is None:
+            method = "decide()" if operation == "chat" else "request()"
+            raise RequestValidationError(
+                f"Model '{model_name}' does not support the {operation} operation. Use {method}.",
+                code="unsupported_operation", parameters=("model",),
+            )
+        return settings
+
+    def get_adapter(self, model_name: str, *, operation: Operation = "chat") -> Any:
+        """Resolve the model's adapter for chat or decision requests."""
+        settings = self._model_for_operation(model_name, operation)
+        return self._lazy_initialization_of_adapter(settings.adapter)
+
+    def _prepare_decision(self, model, input, questions, files):
+        settings = self._model_for_operation(model, "decision")
+        attachments = list(files) if files is not None else []
+        evidence = validate_input(input, bool(attachments))
+        questions = validate_questions(questions, settings["question_types"])
+        file_types = {"text": TextDocumentFile, "image": ImageFile, "pdf": PDFDocumentFile,
+                      "audio": AudioFile, "video": VideoFile}
+        supported = tuple(file_types[kind] for kind in settings.inputs if kind in file_types)
+        if any(not isinstance(file, supported) for file in attachments):
+            raise RequestValidationError(
+                f"Unsupported decision attachment for '{model}'. Supported inputs: {', '.join(settings.inputs)}.",
+                code="unsupported_input", parameters=("files",),
+            )
+        adapter = self._lazy_initialization_of_adapter(settings.adapter)
+        return adapter, evidence, questions, attachments
+
+    def decide(self, model: str, input: DecisionInput, questions: dict[str, DecisionQuestion], *,
+               files: list[BaseFile] | None = None) -> DecisionResult:
+        """Evaluate named questions together. The call uses only explicit input and files."""
+        adapter, evidence, questions, attachments = self._prepare_decision(model, input, questions, files)
+        result = adapter.decide(model, evidence, questions, attachments)
+        result.check_answers(questions)
+        return result
+
+    async def decide_async(self, model: str, input: DecisionInput, questions: dict[str, DecisionQuestion], *,
+                           files: list[BaseFile] | None = None) -> DecisionResult:
+        """Asynchronous counterpart of decide()."""
+        adapter, evidence, questions, attachments = self._prepare_decision(model, input, questions, files)
+        result = await adapter.decide_async(model, evidence, questions, attachments)
+        result.check_answers(questions)
+        return result
 
     def _append_user_message(self, prompt: str, files: List[BaseFile] | None) -> None:
         self.the_conversation.messages.append(

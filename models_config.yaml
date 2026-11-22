@@ -333,6 +333,11 @@ models:
   - name: gpt-6-luna
     display_name: GPT-6 Luna
     adapter: OpenAIAdapter
+    decision:
+      adapter: OpenAIDecisionAdapter
+      inputs: [text, json, image]
+      outputs: [decision]
+      question_types: [noul, choice, score]
     pricing:
       input: 0.1 # USD/1M tokens
       output: 0.5 # USD/1M tokens
@@ -371,6 +376,23 @@ models:
       agent_count: *param_agent_count
     visible: false
 
+
+  - name: gemini-decision-1
+    display_name: Gemini Decision 1
+    operation: decision
+    adapter: GoogleDecisionAdapter
+    inputs: [text, json, image, audio, video, pdf]
+    outputs: [decision]
+    question_types: [noul, choice, score]
+    context_window: 262_144
+
+  - name: jev-latest
+    display_name: TypeSafe Jev
+    operation: decision
+    adapter: TypeSafeDecisionAdapter
+    inputs: [text, json, image]
+    outputs: [decision]
+    question_types: [noul, choice, score, box]
 
   - name: gemini-4-carbon
     display_name: Gemini 4 Carbon 💰
