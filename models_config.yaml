@@ -863,19 +863,19 @@ models:
     api_model: abliteration-abliterated-model-large-v2
     visible: false
 
-  - name: qwen-3-8-27b
-    display_name: Qwen 3.8 27B (Venice)
+  - name: glm-5-3-flash-uncensored
+    display_name: GLM 5.3 Flash Uncensored
     adapter: VeniceAdapter
     pricing:
-      input: 0.45 # USD/1M tokens
-      output: 3.2
-    context_window: 262_144
+      input: 0.165 # USD/1M tokens
+      output: 0.55
+    context_window: 1_000_000
     inputs: [text, image, video]
     outputs: [text]
     additional_parameters:
       max_tokens:
         <<: *param_max_tokens
-        default: 65_536
+        default: 131_000
       function_calling: *param_function_calling
       structured_output: *param_structured_output
       tool_choice: *param_tool_choice
