@@ -1,6 +1,6 @@
 # LLM Platform Technical Documentation
 
-Version: 2026-11-22
+Version: 2026-12-04
 Source of truth: current implementation in this repository (`core/`, `adapters/`, `services/`, `helpers/`, `tools/`, `models_config.yaml`)
 
 ## 1. Purpose and scope
@@ -39,7 +39,7 @@ Primary modules:
 - `services/conversation.py`: provider-agnostic conversation/message/function-call domain model + platform-internal persistence (provider wire serialization lives in `adapters/serializers.py`)
 - `services/files.py`: file abstractions and format conversion/extraction
 - `helpers/model_config.py`: YAML model registry loader (cached + name-indexed) and parameter schema normalization
-- `tools/*.py`: tool abstraction and built-in tool implementations (`SSHCommandTool` base for SSH admin tools)
+- `tools/*.py`: tool abstraction and built-in tool implementations
 - `types.py`: typed definition of supported additional parameters
 
 ## 3. Core facade (`APIHandler`)
@@ -420,9 +420,8 @@ Contracts checked through the MCP servers in `.mcp.json`: [OpenAI strict-mode op
 
 ### 9.2 Built-in tool modules
 - `RunPowerShellCommand` (persistent PowerShell process)
-- `CzechLaws`
 - `Reddit`
-- `RaspberryAdmin`, `UbuntuAdmin` (thin subclasses of `SSHCommandTool` in `tools/ssh_command.py`)
+- `SSHCommandTool` (runs commands on a caller-specified SSH host)
 
 ### 9.3 Command-execution hardening
 - `SSHCommandTool` imports `paramiko` lazily (inside `__call__`), so importing the tools layer does not require `paramiko` to be installed.
@@ -452,7 +451,7 @@ Important: current `README.md` and some older docs list different variable names
 ## 11. Dependencies
 From `requirements.txt`:
 - Provider SDKs: `openai`, `anthropic`, `google-genai`, `typesafe-sdk`, `mistralai`, `xai_sdk`, `zai-sdk`
-- Data/media: `pandas`, `pillow`, `PyPDF2`, `pydub`, `lxml`
+- Data/media: `pandas`, `pillow`, `PyPDF2`, `pydub`
 - Tooling and support: `pydantic`, `python-dotenv`, `PyYAML`, `requests`, `tiktoken`, `loguru`, `rich`, `praw`
 
 `constraints-tested.txt` pins the Windows CPython 3.12 dependencies. Decision integrations use OpenAI 3.57.0, google-genai 3.6.1 and typesafe-sdk 0.7.5. The snapshot also includes Anthropic 1.4.0, Mistral 2.9.4, xai-sdk 1.19.0, zai-sdk 0.2.3 and openai-agents 0.22.1. Install with `python -m pip install -r requirements-test.txt -c constraints-tested.txt`. Deployments can use `requirements.txt` with the same constraints.
@@ -555,7 +554,7 @@ An implementation of the Archon inference-time architecture ("Archon: An Archite
 - `adapters/*.py`: provider integrations
 - `self_improving_agents/archon.py`: `Archon` inference-time pipeline (generate → critique → rank → verify → unit-test → fuse) built on `APIHandler` (see §16)
 - `tools/base.py`: `BaseTool` contract + per-provider declaration emission
-- `tools/ssh_command.py`: `SSHCommandTool` base for SSH admin tools
+- `tools/ssh_command.py`: `SSHCommandTool` for remote command execution
 - `tools/*.py`: callable tool implementations
 - `models_config.yaml`: model routing and metadata
 - `types.py`: typed `AdditionalParameters`

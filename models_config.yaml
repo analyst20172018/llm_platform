@@ -377,23 +377,6 @@ models:
     visible: false
 
 
-  - name: gemini-decision-1
-    display_name: Gemini Decision 1
-    operation: decision
-    adapter: GoogleDecisionAdapter
-    inputs: [text, json, image, audio, video, pdf]
-    outputs: [decision]
-    question_types: [noul, choice, score]
-    context_window: 262_144
-
-  - name: jev-latest
-    display_name: TypeSafe Jev
-    operation: decision
-    adapter: TypeSafeDecisionAdapter
-    inputs: [text, json, image]
-    outputs: [decision]
-    question_types: [noul, choice, score, box]
-
   - name: gemini-4-carbon
     display_name: Gemini 4 Carbon 💰
     adapter: GoogleAdapter
@@ -498,6 +481,23 @@ models:
         request_key: reasoning.effort
     visible: true
 
+  - name: gemini-decision-1
+    display_name: Gemini Decision 1
+    operation: decision
+    adapter: GoogleDecisionAdapter
+    inputs: [text, json, image, audio, video, pdf]
+    outputs: [decision]
+    question_types: [noul, choice, score]
+    context_window: 262_144
+
+  - name: jev-latest
+    display_name: TypeSafe Jev
+    operation: decision
+    adapter: TypeSafeDecisionAdapter
+    inputs: [text, json, image]
+    outputs: [decision]
+    question_types: [noul, choice, score, box]
+
 
   - name: grok-4.7
     display_name: Grok 4.7
@@ -575,8 +575,8 @@ models:
     visible: false
 
 
-  - name: glm-5.3
-    display_name: GLM 5.3
+  - name: glm-5.4
+    display_name: GLM 5.4
     adapter: ZaiAdapter
     pricing:
       input: 1.4 # USD/1M tokens

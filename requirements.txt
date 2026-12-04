@@ -6,7 +6,6 @@ google-genai>=3.6.1
 mistralai
 xai_sdk
 zai-sdk
-lxml
 pandas
 pillow
 praw
