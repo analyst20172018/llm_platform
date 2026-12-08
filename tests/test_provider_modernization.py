@@ -134,13 +134,13 @@ def local_lookup() -> str:
 @pytest.mark.parametrize("asynchronous", [False, True])
 def test_claude_new_hosted_tools_sdk_serialization(asynchronous):
     payloads = []
+    model = "claude-fable-5-2"
 
     def respond(request):
+        assert request.url.path == "/v1/messages"
         payloads.append(json.loads(request.content))
-        if request.url.path.endswith("count_tokens"):
-            return httpx2.Response(200, json={"input_tokens": 2})
         return httpx2.Response(200, json={
-            "id": "msg_test", "type": "message", "role": "assistant", "model": "claude-sonnet-5",
+            "id": "msg_test", "type": "message", "role": "assistant", "model": model,
             "stop_reason": "end_turn", "stop_sequence": None,
             "content": [{"type": "text", "text": "done"}],
             "usage": {"input_tokens": 2, "output_tokens": 3,
@@ -148,7 +148,7 @@ def test_claude_new_hosted_tools_sdk_serialization(asynchronous):
         })
 
     handler = APIHandler()
-    adapter = handler.get_adapter("claude-sonnet-5")
+    adapter = handler.get_adapter(model)
     adapter._client = anthropic.Anthropic(api_key="test", http_client=httpx2.Client(transport=httpx2.MockTransport(respond)))
     adapter._async_client = anthropic.AsyncAnthropic(api_key="test", http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))
     parameters = {"max_tokens": 1024, "web_search": True, "code_execution": True,
@@ -156,9 +156,9 @@ def test_claude_new_hosted_tools_sdk_serialization(asynchronous):
                                          "allowed_domains": ["python.org"]}}
     original = deepcopy(parameters)
     if asynchronous:
-        message = asyncio.run(handler.request_async("claude-sonnet-5", "test", [local_lookup], additional_parameters=parameters))
+        message = asyncio.run(handler.request_async(model, "test", [local_lookup], additional_parameters=parameters))
     else:
-        message = handler.request("claude-sonnet-5", "test", [local_lookup], additional_parameters=parameters)
+        message = handler.request(model, "test", [local_lookup], additional_parameters=parameters)
     tools = {tool["name"]: tool for tool in payloads[-1]["tools"]}
     assert tools["web_search"] == {"name": "web_search", "type": "web_search_20260318",
                                    **parameters["web_search_options"]}

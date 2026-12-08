@@ -53,6 +53,12 @@ RESPONSE_TOKEN_BUFFER = 1000
 
 # Threshold for max_tokens above which streaming is required to avoid HTTP timeouts
 MAX_TOKENS_STREAMING_THRESHOLD = 21_000
+FABLE_5_2 = "claude-fable-5-2"
+INLINE_TOOLS_BETA = "inline-tools-2026-09-15"
+
+
+def _is_hosted_tool(tool: Dict) -> bool:
+    return tool.get("type", "").startswith(("web_search_", "code_execution_"))
 
 
 class ContextWindowExceededError(ValueError):
@@ -101,6 +107,7 @@ class ClaudeStreamProcessor:
         self.id = None
         self.container = None
         self.content_blocks = []
+        self.tool_history = {}
         self._native_blocks = {}
         self._native_tool_json = {}
 
@@ -276,7 +283,8 @@ class AnthropicAdapter(AdapterBase):
         return Message(
             role="assistant", content=processor.response_text,
             id=processor.id, provider="anthropic", model=processor.model or processor.usage["model"],
-            provider_data={"content": processor.content_blocks, "container": processor.container},
+            provider_data={"content": processor.content_blocks, "container": processor.container,
+                           **processor.tool_history},
             thinking_responses=processor.thinking_responses, usage=processor.usage,
             **anthropic_metadata(processor), **kwargs,
         )
@@ -285,11 +293,78 @@ class AnthropicAdapter(AdapterBase):
         request = self._prepare_request_kwargs(model, parameters, **kwargs)
         if container_id := self._continuation_container(conversation, model):
             request.setdefault("container", container_id)
-        return {
+        request = {
             "model": model, "system": conversation.system_prompt,
             "messages": self.convert_conversation_history_to_adapter_format(conversation, parameters, model),
             "tools": tools, **request,
         }
+        if model == FABLE_5_2:
+            self._prepare_fable_tools(request, conversation)
+        return request
+
+    @staticmethod
+    def _initial_fable_tools(conversation, messages, requested):
+        for msg in reversed(conversation.messages):
+            if msg.provider == "anthropic" and msg.model == FABLE_5_2 and "initial_tools" in msg.provider_data:
+                return deepcopy(msg.provider_data["initial_tools"])
+
+        # Older saves lack tool declarations. On a new user turn, assume client
+        # definitions are unchanged and use native calls as evidence of hosted tools.
+        if not messages or messages[-1]["role"] != "user":
+            return requested
+        blocks = [
+            block for msg in messages
+            if msg["role"] == "assistant" and isinstance(msg["content"], list)
+            for block in msg["content"]
+        ]
+        if not any(block["type"] in {"thinking", "redacted_thinking"} for block in blocks):
+            return requested
+        used = {block["name"] for block in blocks if block["type"] == "server_tool_use"}
+        if used & {"bash_code_execution", "text_editor_code_execution"}:
+            used.add("code_execution")
+        return [tool for tool in requested if not _is_hosted_tool(tool) or tool["name"] in used]
+
+    def _prepare_fable_tools(self, request, conversation):
+        """Keep tool definitions preceding signed thinking in their original positions."""
+        messages = request["messages"]
+        requested = request["tools"]
+        initial = self._initial_fable_tools(conversation, messages, requested)
+        request["tools"] = initial
+        active = {tool["name"]: tool for tool in initial}
+        system_messages = [msg for msg in messages if msg["role"] == "system"]
+        for msg in system_messages:
+            for block in msg["content"]:
+                if block["type"] == "tool_addition":
+                    definition = block["tool"]["definition"]
+                    active[definition["name"]] = definition
+                elif block["type"] == "tool_removal":
+                    active.pop(block["tool"]["name"], None)
+
+        requested_names = {tool["name"] for tool in requested}
+        changes = [
+            {"type": "tool_removal", "tool": {"type": "tool_reference", "name": name}}
+            for name in active if name not in requested_names
+        ]
+        changes.extend(
+            {"type": "tool_addition", "tool": {"type": "tool_definition", "definition": tool}}
+            for tool in requested if active.get(tool["name"]) != tool
+        )
+        if changes:
+            if not messages or messages[-1]["role"] != "user":
+                raise ValueError("Changing Fable tools requires a new user message or tool result.")
+            messages.append({"role": "system", "content": changes})
+        if system_messages or changes:
+            betas = request.get("betas", [])
+            if INLINE_TOOLS_BETA not in betas:
+                request["betas"] = [*betas, INLINE_TOOLS_BETA]
+
+    def _round_message(self, processor, request):
+        # A local tool exchange also builds its Message from this processor.
+        if request["model"] == FABLE_5_2:
+            processor.tool_history["initial_tools"] = request["tools"]
+            if request["messages"] and request["messages"][-1]["role"] == "system":
+                processor.tool_history["tool_changes"] = request["messages"][-1]["content"]
+        return self._message_from_processor(processor)
 
     def request_llm(
         self, model: str, the_conversation: Conversation,
@@ -306,7 +381,7 @@ class AnthropicAdapter(AdapterBase):
             request = self._round_kwargs(model, the_conversation, parameters, tools, **kwargs)
             if "max_tokens" in request:
                 request["max_tokens"] = self.correct_max_tokens(
-                    model, request["messages"], request["max_tokens"], tools,
+                    model, request["messages"], request["max_tokens"], request["tools"],
                     **self._token_count_options(request),
                 )
             stream = (request.get("max_tokens") or 0) >= MAX_TOKENS_STREAMING_THRESHOLD
@@ -322,7 +397,7 @@ class AnthropicAdapter(AdapterBase):
             else:
                 response = self.client.beta.messages.create(**request)
                 processor = self._parse_non_streaming_response(response, model)
-            message = self._message_from_processor(processor)
+            message = self._round_message(processor, request)
             if message.status == "requires_action" and processor.tool_uses:
                 self._check_deadline(deadline, processor)
                 self._handle_tool_calls(processor, the_conversation, functions or [], tool_output_callback)
@@ -348,7 +423,7 @@ class AnthropicAdapter(AdapterBase):
             request = self._round_kwargs(model, the_conversation, parameters, tools, **kwargs)
             if "max_tokens" in request:
                 request["max_tokens"] = await self.correct_max_tokens_async(
-                    model, request["messages"], request["max_tokens"], tools,
+                    model, request["messages"], request["max_tokens"], request["tools"],
                     **self._token_count_options(request),
                 )
             stream = (request.get("max_tokens") or 0) >= MAX_TOKENS_STREAMING_THRESHOLD
@@ -364,7 +439,7 @@ class AnthropicAdapter(AdapterBase):
             else:
                 response = await self.async_client.beta.messages.create(**request)
                 processor = self._parse_non_streaming_response(response, model)
-            message = self._message_from_processor(processor)
+            message = self._round_message(processor, request)
             if message.status == "requires_action" and processor.tool_uses:
                 self._check_deadline(deadline, processor)
                 await self._handle_tool_calls_async(processor, the_conversation, functions or [], tool_output_callback)
@@ -509,9 +584,14 @@ class AnthropicAdapter(AdapterBase):
         request_kwargs: Dict[str, Any] = {}
         if kwargs:
             logger.warning("Passing request parameters via **kwargs is deprecated; use additional_parameters.")
-            request_kwargs.update(kwargs)
+            # The adapter has already translated these switches into tool definitions.
+            request_kwargs.update({key: value for key, value in kwargs.items()
+                                   if key not in {"web_search", "web_search_options", "code_execution"}})
 
+        model_object = self.model_config[model]
         max_tokens = additional_parameters.get("max_tokens")
+        if max_tokens is None:
+            max_tokens = getattr(model_object, "max_tokens", None)
         if max_tokens is not None:
             request_kwargs["max_tokens"] = max_tokens
 
@@ -526,7 +606,6 @@ class AnthropicAdapter(AdapterBase):
         # ("use thinking.type.adaptive and output_config.effort"). This is driven by
         # the per-model `adaptive_thinking` flag in models_config.yaml, so enabling a
         # new model is a config change rather than editing a hardcoded model list.
-        model_object = self.model_config[model]
         if model_object and model_object["adaptive_thinking"]:
             reasoning_effort = additional_parameters.get("reasoning", {}).get("effort", None)
             if reasoning_effort:
@@ -585,6 +664,8 @@ class AnthropicAdapter(AdapterBase):
                 ]})
                 continue
             native = message.replay_data("anthropic", model)
+            if changes := native.get("tool_changes"):
+                history.append({"role": "system", "content": changes})
             content = native.get("content")
             if content is None:
                 content = self._prepare_message_content(message, citations_enabled)
@@ -625,7 +706,7 @@ class AnthropicAdapter(AdapterBase):
     def _ensure_content_is_list(self, content: Any) -> List[Dict]:
         """Ensures message content is a list, converting a string if necessary."""
         if isinstance(content, list):
-            return content
+            return content.copy()
         text = content if content and str(content).strip() else " "
         return [{"type": "text", "text": text}]
 
@@ -717,12 +798,26 @@ class AnthropicAdapter(AdapterBase):
             raise ValueError("Provider returned an invalid input token count")
         return value
 
+    @staticmethod
+    def _supports_token_count(messages: List[Dict], tools: List[Dict] | None) -> bool:
+        """Anthropic rejects hosted search and code execution even in mixed tool lists."""
+        definitions = list(tools or ())
+        for message in messages:
+            if message["role"] == "system" and isinstance(message["content"], list):
+                definitions.extend(
+                    block["tool"]["definition"] for block in message["content"]
+                    if block["type"] == "tool_addition" and block["tool"]["type"] == "tool_definition"
+                )
+        return not any(_is_hosted_tool(tool) for tool in definitions)
+
     def correct_max_tokens(
         self, model: str, messages: List[Dict], max_tokens: int,
         tools: List[Dict] | None = None, **request_options,
     ) -> int:
-        """Adjusts max_tokens to prevent exceeding the model's context window."""
-        request_tokens = self.count_tokens(model, messages, tools, **request_options)
+        """Apply the output cap and, for countable requests, the remaining context."""
+        request_tokens = None
+        if self._supports_token_count(messages, tools):
+            request_tokens = self.count_tokens(model, messages, tools, **request_options)
         return self._clamp_max_tokens(
             model, request_tokens, max_tokens,
             self._minimum_output_tokens(request_options.get("thinking")),
@@ -733,7 +828,9 @@ class AnthropicAdapter(AdapterBase):
         tools: List[Dict] | None = None, **request_options,
     ) -> int:
         """Async counterpart of `correct_max_tokens`."""
-        request_tokens = await self.count_tokens_async(model, messages, tools, **request_options)
+        request_tokens = None
+        if self._supports_token_count(messages, tools):
+            request_tokens = await self.count_tokens_async(model, messages, tools, **request_options)
         return self._clamp_max_tokens(
             model, request_tokens, max_tokens,
             self._minimum_output_tokens(request_options.get("thinking")),
@@ -746,29 +843,33 @@ class AnthropicAdapter(AdapterBase):
         return 1
 
     def _clamp_max_tokens(
-        self, model: str, request_tokens: int, max_tokens: int,
+        self, model: str, request_tokens: int | None, max_tokens: int | None,
         minimum_output_tokens: int = 1,
     ) -> int:
-        """Clamps max_tokens against the model's own limit and remaining context window."""
+        """Validate the output budget, then clamp to remaining context if counted."""
         specific_model_object = self.model_config[model]
-        context_window = specific_model_object.context_window
-
+        model_limit = specific_model_object.max_tokens
+        if type(model_limit) is not int or model_limit < 1:
+            raise ValueError(f"Model output limit ({model_limit}) must be a positive integer")
         if max_tokens is None:
-            max_tokens = specific_model_object.max_tokens
+            max_tokens = model_limit
         if type(max_tokens) is not int or max_tokens < minimum_output_tokens:
             raise ValueError(f"max_tokens must be an integer >= {minimum_output_tokens}")
-        if max_tokens > specific_model_object.max_tokens:
+        if max_tokens > model_limit:
             logger.warning(
-                f"Requested max_tokens ({max_tokens}) exceeds model's max_tokens ({specific_model_object.max_tokens}). "
-                f"Correcting to {specific_model_object.max_tokens}."
+                f"Requested max_tokens ({max_tokens}) exceeds the model output limit. Correcting to {model_limit}."
             )
-            max_tokens = specific_model_object.max_tokens
+            max_tokens = model_limit
 
         if max_tokens < minimum_output_tokens:
             raise ValueError(
                 f"Model output limit ({max_tokens}) cannot fit the configured "
                 f"thinking budget (requires at least {minimum_output_tokens} tokens)"
             )
+        if request_tokens is None:
+            return max_tokens
+
+        context_window = specific_model_object.context_window
         available_tokens = context_window - request_tokens - RESPONSE_TOKEN_BUFFER
         if available_tokens < minimum_output_tokens:
             raise ContextWindowExceededError(model, request_tokens, context_window, max_tokens)

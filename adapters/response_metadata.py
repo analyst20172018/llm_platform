@@ -6,7 +6,7 @@ from .serializers import provider_dump
 _STATUSES = {
     "completed": "completed", "stop": "completed", "end_turn": "completed",
     "stop_sequence": "completed", "length": "incomplete", "max_tokens": "incomplete",
-    "model_length": "incomplete", "incomplete": "incomplete",
+    "model_length": "incomplete", "model_context_window_exceeded": "incomplete", "incomplete": "incomplete",
     "refusal": "refused", "content_filter": "refused", "safety": "refused",
     "failed": "failed", "error": "failed", "cancelled": "cancelled",
     "tool_use": "requires_action", "tool_calls": "requires_action",
