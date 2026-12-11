@@ -207,8 +207,8 @@ models:
     visible: false
 
 
-  - name: gpt-6.2-astra
-    display_name: GPT-6.2 Astra 💰
+  - name: gpt-6.3-astra
+    display_name: GPT-6.3 Astra 💰
     adapter: OpenAIAdapter
     pricing:
       input: 8 # USD/1M tokens
