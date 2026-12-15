@@ -11,19 +11,20 @@ from llm_platform.exceptions import RequestValidationError
 from llm_platform.services.files import BaseFile, ImageFile, TextDocumentFile
 
 from .decision_adapter import DecisionAdapter
+from .openai_common import openai_client_options
 
 
 class OpenAIDecisionAdapter(DecisionAdapter):
     def _build_client(self):
         from openai import OpenAI
 
-        return OpenAI()
+        return OpenAI(**openai_client_options())
 
     @cached_property
     def async_client(self):
         from openai import AsyncOpenAI
 
-        return AsyncOpenAI()
+        return AsyncOpenAI(**openai_client_options())
 
     @staticmethod
     def _input(evidence: DecisionInput, files: list[BaseFile]):

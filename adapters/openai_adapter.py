@@ -36,6 +36,7 @@ from llm_platform.exceptions import RequestValidationError
 
 from .response_metadata import openai_metadata
 from .adapter_base import AdapterBase, MAX_TOOL_ROUNDS, PDF_INLINE_MAX_BYTES, PDF_INLINE_MAX_PAGES
+from .openai_common import openai_client_options
 
 # Constants for response types
 TEXT_INPUT_TYPE = "input_text"
@@ -66,13 +67,13 @@ class OpenAIAdapter(AdapterBase):
 
     def _build_client(self):
         from openai import OpenAI
-        return OpenAI()
+        return OpenAI(**openai_client_options())
 
     @property
     def async_client(self):
         if self._async_client is None:
             from openai import AsyncOpenAI
-            self._async_client = AsyncOpenAI()
+            self._async_client = AsyncOpenAI(**openai_client_options())
         return self._async_client
 
     @staticmethod

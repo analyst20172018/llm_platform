@@ -431,6 +431,7 @@ Contracts checked through the MCP servers in `.mcp.json`: [OpenAI strict-mode op
 ## 10. Environment variables and credentials
 Current code expects:
 - `OPENAI_API_KEY` (OpenAI SDK default)
+- `OPENAI_ORGANIZATION_ID` and `OPENAI_PROJECT_ID` are independently optional. When an OpenAI chat or decision adapter first creates a sync or async client, `adapters/openai_common.py` reads the environment populated by `load_dotenv()` and passes nonempty values as `organization` and `project`, respectively.
 - `ANTHROPIC_API_KEY`
 - `GOOGLE_GEMINI_API_KEY`
 - `TYPESAFE_API_KEY` for Jev decisions
