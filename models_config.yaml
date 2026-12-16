@@ -481,8 +481,8 @@ models:
         request_key: reasoning.effort
     visible: true
 
-  - name: gemini-decision-1
-    display_name: Gemini Decision 1
+  - name: gemini-decision-2
+    display_name: Gemini Decision 2
     operation: decision
     adapter: GoogleDecisionAdapter
     inputs: [text, json, image, audio, video, pdf]
@@ -726,55 +726,6 @@ models:
     visible: false
 
 
-  # Wiro AI
-  - name: Qwen3.8-27B-Uncensored
-    display_name: Qwen3.8 27B Uncensored
-    adapter: WiroAIAdapter
-    wiro_owner: Qwen
-    wiro_model: Qwen3.8-27B-Uncensored
-    context_window: 262_144
-    inputs:
-      - text
-    outputs:
-      - text
-    additional_parameters:
-      thinking_enabled:
-        type: boolean
-        default: true
-        ui: toggle
-        label: Thinking
-        request_key: enableThinking
-      temperature:
-        type: float
-        default: 0.7
-        ui: input
-      top_p:
-        type: float
-        default: 0.95
-        ui: input
-      top_k:
-        type: integer
-        default: 0
-        ui: input
-      repetition_penalty:
-        type: float
-        default: 1.0
-        ui: input
-      length_penalty:
-        type: float
-        default: 1.0
-        ui: input
-      min_tokens:
-        type: integer
-        default: 500
-        ui: input
-      max_tokens:
-        <<: *param_max_tokens
-        default: 0
-    visible: false
-
-
-
   - name: meta/muse-wonder
     display_name: Meta Muse Wonder
     adapter: OpenRouterAdapter
@@ -920,22 +871,39 @@ models:
     visible: true
 
 
-  # Wiro AI
-  - name: qwen/qwen3-8-27b-uncensored
-    display_name: Qwen 3.8 27B (Wiro Gateway)
+  # Wiro AI Direct LLM Gateway
+  - name: qwen/qwen4-35b-a3b-uncensored
+    display_name: Qwen4 35B-A3B Uncensored
     adapter: WiroGatewayAdapter
+    context_window: 1_047_552
     inputs: [text]
     outputs: [text]
-    visible: false
     additional_parameters:
       max_tokens:
-        type: integer
-        default: 1024
+        <<: *param_max_tokens
+        default: 65_536
         request_key: max_completion_tokens
-        ui: hidden
+        send_default: false  # Let Wiro size the reply budget by effort unless overridden.
       function_calling: *param_function_calling
       tool_choice: *param_tool_choice
-      structured_output: *param_structured_output
-    visible: false
- 
- 
+      parallel_tool_calls: {type: boolean, ui: hidden, send_default: false}
+      structured_output: *param_structured_output  # JSON object only
+      thinking_enabled:
+        type: boolean
+        default: true
+        label: Thinking
+        request_key: reasoning.enabled
+        send_default: false
+      reasoning_effort:
+        type: enum
+        options: [low, high, xhigh]
+        default: high
+        label: Reasoning
+        send_default: false
+      include_reasoning: {type: boolean, ui: hidden, send_default: false}
+      temperature: {type: float, default: 1.0, send_default: false}
+      top_p: {type: float, default: 0.95, send_default: false}
+      top_k: {type: integer, default: 20, send_default: false}
+      seed: {type: integer, ui: hidden, send_default: false}
+      stop: {type: array, ui: hidden, send_default: false}
+    visible: true

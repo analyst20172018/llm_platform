@@ -34,7 +34,7 @@ Primary modules:
 - `adapters/openai_compatible_adapter.py`: `OpenAICompatibleAdapter` base for OpenAI-compatible providers (DeepSeek, OpenRouter, OrcaRouter, Z.AI, Kimi, Venice); includes opt-in sync/async local-tool loops and JSON output marshalling. Its `_api_model_name` hook resolves provider aliases for wire requests while retaining the caller's model name in local history, usage, and replay.
 - `adapters/json_output.py`: shared JSON-mode/schema envelopes and system instructions for Mistral, DeepSeek, and OpenRouter
 - `adapters/wiro_ai_adapter.py`: `WiroAIAdapter` for WiroAI's asynchronous Run/Task HTTP API
-- `adapters/wiro_gateway_adapter.py`: opt-in Direct LLM Chat route with authenticated capability discovery and native sync/async OpenAI SDK clients
+- `adapters/wiro_gateway_adapter.py` provides Wiro Direct LLM Chat for Qwen 4 with authenticated capability discovery and native sync/async OpenAI SDK clients.
 - `adapters/*.py`: provider-specific translation and API calls
 - `services/conversation.py`: provider-agnostic conversation/message/function-call domain model + platform-internal persistence (provider wire serialization lives in `adapters/serializers.py`)
 - `services/files.py`: file abstractions and format conversion/extraction
@@ -109,7 +109,7 @@ Import `NoulQuestion`, `ChoiceQuestion`, `ScoreQuestion`, and `BoxQuestion` from
 | Model and adapter | Translation |
 | --- | --- |
 | `gpt-6-luna` · `OpenAIDecisionAdapter` | Calls `client.decisions.create` with named questions in an array. Maps `noul` to `predicate`, IDs answers by name, and retains per-question refusals. Sends JSON objects and arrays of objects in `input_json`. Other arrays are encoded as JSON text. Supports text files and images. [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) |
-| `gemini-decision-1` · `GoogleDecisionAdapter` | Calls `client.decisions.create` with keyed questions and explicit input. JSON becomes text. PDFs, images, audio and video use inline content blocks. A provider-reported input block produces a refusal for each requested question. Google client construction and file encoding are shared with the Interactions adapter in `google_common.py`. [Google Decisions](https://aistudio.google.com/docs/decisions-api) |
+| `gemini-decision-2` · `GoogleDecisionAdapter` | Calls `client.decisions.create` with keyed questions and explicit input. JSON becomes text. PDFs, images, audio and video use inline content blocks. A provider-reported input block produces a refusal for each requested question. Google client construction and file encoding are shared with the Interactions adapter in `google_common.py`. [Google Decisions](https://aistudio.google.com/docs/decisions-api) |
 | `jev-latest` · `TypeSafeDecisionAdapter` | Calls `system_one` with state and keyed questions. With attachments, state contains `files` and any supplied `input`. Each file carries its name and text or image. PNG and JPEG attachments enable TypeSafe's image header. Jev 1.14 also supports `box` questions on images. [TypeSafe System One](https://docs.typesafe.ai/api/system-one) · [Jev images](https://docs.typesafe.ai/images) |
 
 `DecisionResult.answers` is keyed by the original question name. A yes/no answer carries the probability of yes and optional native confidence. A choice carries the selected label and distribution. A score carries a fractional score, distribution, and integer-keyed rubric legend. A box carries normalized coordinates and nullable confidence. Callers can branch on `answer.type == "refusal"` for a declined question. The facade checks answer IDs and question types before returning results. `model` records the resolved model where available, and `usage` carries provider-reported counts with common `input_tokens` and `output_tokens` keys when supplied. Decision tests intercept provider SDK transports, including sync and async calls.
@@ -230,9 +230,8 @@ Call `OpenAIAdapter.retry_failed_files(message)` or await `retry_failed_files_as
 File: `helpers/model_config.py`, config in `models_config.yaml`
 
 ### 6.1 Current catalog summary
-- Total models: 24
-- Visible models: 21
-- Adapter families: 11
+- 25 chat models across 11 adapters, with 18 visible in the model selector
+- Two additional decision-only models
 
 Models are grouped by `adapter`, with metadata:
 - `name`, `display_name`
@@ -344,14 +343,15 @@ All tool-calling loops (OpenAI sync/async, Anthropic sync/async, Google sync/asy
 
 - `WiroGatewayAdapter`
   - Separate OpenAI-compatible Chat route at `https://llm.wiro.ai/v1`, using `Authorization: Bearer WIRO_API_KEY` or `Bearer WIRO_API_KEY:WIRO_API_SECRET`. It never uses Run HMAC headers or `WIRO_API_BASE_URL`.
-  - The hidden registry entry `qwen/qwen3-8-27b-uncensored` is an explicit opt-in. Before each top-level request, `models.retrieve` fetches the authenticated contract and requires matching identity, Chat/text eligibility, and support for requested function tools or JSON output. Advertised completion limits are checked. Failure stops generation; no fallback to Run occurs. No unverified pricing or context size is assigned to this route.
-  - The initial route accepts text and extracted documents, token limits (`max_tokens` maps to `max_completion_tokens`), local tools, and JSON/schema output. Media and hosted tools are excluded from this implementation. Tools reuse the shared bounded sync/async loop and native assistant replay. No Responses state or Run session IDs cross into this adapter.
+  - The only Wiro catalog entry is `qwen/qwen4-35b-a3b-uncensored`. The [gateway model record](https://llm.wiro.ai/v1/models/qwen/qwen4-35b-a3b-uncensored) reports a 1,047,552-token context window shared with the reply, a 65,536-token completion limit including reasoning, and no per-token prices. The selector shows the model by default.
+  - The adapter accepts text and extracted documents. Local tools use the shared sync/async loop and native assistant replay. `structured_output=True` requests a JSON object. Qwen 4 does not support strict JSON schemas. Before generation, `models.retrieve` checks the model ID, Chat and text support, requested controls, tools, output mode and completion limit.
+  - The catalog records the maximum output budget. Requests omit the cap unless callers set `max_tokens`, which maps to `max_completion_tokens`. This lets Wiro choose a budget for the reasoning effort. The [model defaults](https://wiro.ai/models/qwen/qwen4-35b-a3b-uncensored) are thinking on, effort `high` (also `low` or `xhigh`), temperature 1.0, top-p 0.95 and top-k 20. The SDK sends `reasoning` (including `thinking_enabled` mapped to `reasoning.enabled`), `include_reasoning` and `top_k` through `extra_body`.
 
 - `WiroAIAdapter`
   - Uses WiroAI's JSON HTTP API at `https://api.wiro.ai/v1`: it submits `POST /Run/{owner}/{model}` once, then polls the returned task through `POST /Task/Detail` with exponential backoff until a terminal status. The adapter never resubmits a generation while polling.
   - Supports API-key-only projects through `WIRO_API_KEY` and signature-auth projects when `WIRO_API_SECRET` is also set. Signature headers use WiroAI's documented HMAC-SHA256 scheme. `WIRO_API_BASE_URL` optionally overrides the endpoint.
-  - Registers the text model `Qwen3.8-27B-Uncensored`, routed to WiroAI's live `Qwen/Qwen3.8-27B-Uncensored` slug. Provider route metadata lives in `models_config.yaml` (`wiro_owner` / `wiro_model`) so additional WiroAI models can reuse the adapter.
-  - Sends the system prompt through WiroAI's `system_prompt` parameter. The platform-owned conversation is serialized into each `prompt`, avoiding hidden provider session state when a conversation is cleared, restored, or switched between adapters. Document attachments are included as extracted text; media files are rejected explicitly because this catalog entry is text-only.
+  - The Run/Task adapter remains available without a registered model. A Run entry needs `wiro_owner` and `wiro_model` in `models_config.yaml`.
+  - Sends the system prompt through WiroAI's `system_prompt` parameter. The platform-owned conversation is serialized into each `prompt`, avoiding hidden provider session state when a conversation is cleared, restored, or switched between adapters. The adapter extracts document text and rejects media files.
   - Parses the final raw LLM output into answer text and separate `ThinkingResponse` records. WiroAI does not report token counts, so token usage fields are zero; the task's actual `totalcost` is preserved as `usage.costs`.
   - Uses the `AdapterBase` thread-offloaded async fallback and does not support tool calling.
 
@@ -392,7 +392,7 @@ The contracts were checked against [GLM-5.3](https://docs.z.ai/guides/llm/glm-5.
 - Venice: Abliterated Large V2 accepts text and extracted documents; Qwen 3.8 27B additionally accepts images/video. Both support structured output, reasoning preservation, and sync/async local function calling.
 - Z.AI: GLM-5.3 is text-only; GLM-5.3-Flash adds image/video/native PDF input via `zai-sdk` `ZaiClient`. Both support preserved thinking, function calling, structured JSON output, and the built-in `web_search` tool
 - Kimi (Kimi K3): text/image/video input (base64 data URLs for local visual media), extracted document text, structured output, reasoning preservation, and custom function calling
-- WiroAI (Qwen3.8-27B-Uncensored): text input plus extracted document text; structured answer/thinking output; no media or tool calling
+- Wiro Gateway (Qwen4 35B-A3B Uncensored) accepts text and extracted documents, supports local functions, and returns text with optional reasoning or JSON object output.
 
 ## 9. Tools subsystem
 Files: `tools/base.py` and concrete tools in `tools/*.py`

@@ -6,7 +6,7 @@ Implementation date: 2026-09-08. Implements step 5 of the [provider audit](provi
 
 - Claude search `web_search_20260318` and code execution `code_execution_20260521`. Search exposes bounded uses, domain restrictions, direct/dynamic callers, and response inclusion. Existing complete-block replay and pause/container handling apply to both versions. Contracts: [search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [code execution](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool#tool-versions).
 - OpenAI explicit cache policy and boundaries on registered GPT-5.6+ models. Cache read/write and reasoning usage remain available alongside native usage. The [prompt caching contract](https://developers.openai.com/api/docs/guides/prompt-caching) was searched and fetched through `openaiDeveloperDocs` from `.mcp.json`.
-- Wiro Direct LLM Chat as a separate hidden route, with authenticated discovery before generation and the gateway's Bearer key/secret authentication. It supports local functions and discovered JSON modes through the shared Chat adapter. The original Run route remains available. [Gateway contract](https://wiro.ai/docs/#direct-llm-gateway).
+- [Wiro Direct LLM Chat](https://wiro.ai/docs/completions-api/) uses authenticated discovery before generation and the gateway's Bearer key/secret authentication. It supports local functions and discovered JSON modes through the shared Chat adapter. The separate Run adapter has no registered model.
 
 Remote MCP integration for Gemini agents and DeepSeek's stateless hosted-search Responses route remain deferred: neither is needed by these three additions. Gemini's existing `agent_config` and environment continuation support remains available. This change does not introduce a generic hosted-tool passthrough or assume gateway models have the same capabilities.
 
@@ -47,7 +47,7 @@ answer = APIHandler().request(
 
 Use `code_execution=True` to enable the newer code tool. Search uses dynamic filtering by default; `allowed_callers: ["direct"]` selects direct searches. `response_inclusion: "excluded"` permits the provider to omit completed nested search results; direct and paused results remain available for replay.
 
-The Wiro opt-in model ID is `qwen/qwen3-8-27b-uncensored`; select it explicitly through `APIHandler`. It accepts text/extracted documents, `max_tokens`, local `functions`, `tool_choice`, and `structured_output`. The live contract must confirm the requested tools/JSON mode. Its price and context metadata are intentionally unspecified until authenticated discovery validates them for the deployment.
+The visible Wiro model ID is `qwen/qwen4-35b-a3b-uncensored`. It accepts text and extracted documents, optional token limits, reasoning and sampling settings, and local functions. Use `structured_output=True` for JSON objects. The [model record](https://llm.wiro.ai/v1/models/qwen/qwen4-35b-a3b-uncensored) excludes strict schema output.
 
 ## Validation and deployment gate
 
@@ -71,7 +71,7 @@ python scripts/provider_smoke.py --run-live claude-code --report smoke-reports/c
 python scripts/provider_smoke.py --run-live wiro-gateway --report smoke-reports/wiro-gateway.json
 ```
 
-Default targets are `gpt-5.6-luna`, `claude-sonnet-5`, and the hidden Wiro route. `--model` permits an explicit registered model in the same adapter; run again on the actual deployment model if different. The smoke runner requires the selected SDK to match the tested snapshot. Reports include the Python/SDK versions and a SHA-256 fingerprint of the constraints file. Keep passing reports with the deployment record; any nonzero exit blocks deployment of that feature. This is an explicit operational gate, not an automatic CI deployment workflow.
+Default targets are `gpt-5.6-luna`, `claude-sonnet-5`, and Wiro Qwen 4. `--model` permits an explicit registered model in the same adapter; run again on the actual deployment model if different. The smoke runner requires the selected SDK to match the tested snapshot. Reports include the Python/SDK versions and a SHA-256 fingerprint of the constraints file. Keep passing reports with the deployment record; any nonzero exit blocks deployment of that feature. This is an explicit operational gate, not an automatic CI deployment workflow.
 
 | Scenario | Bounded work | Required evidence |
 | --- | --- | --- |

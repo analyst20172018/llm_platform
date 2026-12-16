@@ -32,6 +32,10 @@ class AdditionalParameters(TypedDict, total=False):
     temperature: float  # sampling temperature
     top_p: float  # nucleus-sampling probability threshold
     top_k: int  # sample from the K most likely tokens
+    seed: int  # sampling seed
+    stop: str | list[str]  # stop sequences
+    include_reasoning: bool  # return reasoning in the Wiro gateway response
+    parallel_tool_calls: bool  # allow several function calls in one response
     repetition_penalty: float  # discourage repeated tokens or phrases
     length_penalty: float  # provider-specific response-length preference
     max_tokens: int  # hard cap on response tokens

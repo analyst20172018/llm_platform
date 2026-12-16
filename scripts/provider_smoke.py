@@ -20,7 +20,7 @@ SCENARIOS = {
     "openai-cache": ("gpt-5.6-luna", "OpenAIAdapter", "OPENAI_API_KEY", "openai"),
     "claude-search": ("claude-sonnet-5", "AnthropicAdapter", "ANTHROPIC_API_KEY", "anthropic"),
     "claude-code": ("claude-sonnet-5", "AnthropicAdapter", "ANTHROPIC_API_KEY", "anthropic"),
-    "wiro-gateway": ("qwen/qwen3-8-27b-uncensored", "WiroGatewayAdapter", "WIRO_API_KEY", "openai"),
+    "wiro-gateway": ("qwen/qwen4-35b-a3b-uncensored", "WiroGatewayAdapter", "WIRO_API_KEY", "openai"),
 }
 
 

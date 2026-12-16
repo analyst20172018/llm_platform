@@ -9,7 +9,15 @@ from llm_platform.core.llm_handler import APIHandler
 from llm_platform.services.conversation import Conversation, Message
 
 
-MODEL = "Qwen3.8-27B-Uncensored"
+MODEL = "test-run-model"
+
+
+@pytest.fixture
+def run_adapter():
+    adapter = WiroAIAdapter()
+    adapter.model_config = {MODEL: {"wiro_owner": "test", "wiro_model": MODEL}}
+    adapter._client = MagicMock()
+    return adapter
 
 
 def response(data):
@@ -18,28 +26,13 @@ def response(data):
     return result
 
 
-def test_wiro_ai_model_is_registered_with_lazy_adapter():
+def test_wiro_run_adapter_remains_available_without_qwen_3_8():
     handler = APIHandler()
-
-    adapter = handler.get_adapter(MODEL)
-    model = handler.model_config[MODEL]
-
+    with pytest.raises(ValueError, match="not defined"):
+        handler.get_adapter("Qwen3.8-27B-Uncensored")
+    adapter = handler._lazy_initialization_of_adapter("WiroAIAdapter")
     assert isinstance(adapter, WiroAIAdapter)
     assert adapter._client is None
-    assert model.context_window == 262_144
-    assert model.inputs == ["text"]
-    assert model["wiro_owner"] == "Qwen"
-    assert model["wiro_model"] == MODEL
-    assert handler._prepare_additional_parameters(MODEL, None) == {
-        "enableThinking": True,
-        "temperature": 0.7,
-        "top_p": 0.95,
-        "top_k": 0,
-        "repetition_penalty": 1.0,
-        "length_penalty": 1.0,
-        "min_tokens": 500,
-        "max_tokens": 0,
-    }
 
 
 def test_wiro_ai_signature_authentication(monkeypatch):
@@ -63,11 +56,10 @@ def test_wiro_ai_signature_authentication(monkeypatch):
     }
 
 
-def test_wiro_ai_request_runs_polls_and_parses_structured_llm_output(monkeypatch):
+def test_wiro_ai_request_runs_polls_and_parses_structured_llm_output(monkeypatch, run_adapter):
     monkeypatch.setenv("WIRO_API_KEY", "api-key")
     monkeypatch.delenv("WIRO_API_SECRET", raising=False)
-    adapter = WiroAIAdapter()
-    adapter._client = MagicMock()
+    adapter = run_adapter
     adapter._client.post.side_effect = [
         response({"result": True, "taskid": "42", "socketaccesstoken": "token"}),
         response(
@@ -116,7 +108,7 @@ def test_wiro_ai_request_runs_polls_and_parses_structured_llm_output(monkeypatch
     headers = {"Content-Type": "application/json", "x-api-key": "api-key"}
     assert adapter._client.post.call_args_list == [
         call(
-            "https://api.wiro.ai/v1/Run/Qwen/Qwen3.8-27B-Uncensored",
+            "https://api.wiro.ai/v1/Run/test/test-run-model",
             json={
                 "enableThinking": "true",
                 "temperature": 0.7,
@@ -167,10 +159,9 @@ def test_wiro_ai_sends_complete_conversation_without_hidden_session_state():
     )
 
 
-def test_wiro_ai_surfaces_task_failures(monkeypatch):
+def test_wiro_ai_surfaces_task_failures(monkeypatch, run_adapter):
     monkeypatch.setenv("WIRO_API_KEY", "api-key")
-    adapter = WiroAIAdapter()
-    adapter._client = MagicMock()
+    adapter = run_adapter
     adapter._client.post.side_effect = [
         response({"result": True, "taskid": "42"}),
         response(

@@ -15,7 +15,7 @@ from llm_platform.exceptions import RequestValidationError
 from llm_platform.services.files import AudioFile, ImageFile, PDFDocumentFile, TextDocumentFile, VideoFile
 
 
-MODEL = "gemini-decision-1"
+MODEL = "gemini-decision-2"
 CHECK = NoulQuestion(instructions="Is an item damaged?")
 
 
@@ -39,10 +39,10 @@ def test_google_decision_sdk_wire_round_trip(monkeypatch, asynchronous):
         captured.append(json.loads(req.content))
         return httpx.Response(200, request=req, json={
             "answers": {
-                "damaged": {"type": "noul", "noul": 0.02, "confidence": 0.98},
+                "damaged": {"type": "noul", "noul": 0.004, "confidence": 0.996},
                 "route": {"type": "choice", "choice": "shipping", "confidence": 0.9,
                           "probabilities": {"billing": 0.1, "shipping": 0.9}},
-                "severity": {"type": "score", "score": 0.25, "confidence": 0.75,
+                "severity": {"type": "score", "score": 0.25, "confidence": 0.62,
                              "probabilities": {"0": 0.75, "1": 0.25}, "legend": {"0": "Minor", "1": "Major"}},
             },
             "usage": {"total_input_tokens": 17, "total_output_tokens": 0, "total_tokens": 17,
@@ -76,10 +76,12 @@ def test_google_decision_sdk_wire_round_trip(monkeypatch, asynchronous):
     assert blocks[1] == {"type": "text", "text": '\n<document name="receipt.txt">Evidence</document>'}
     for block, file, kind in zip(blocks[2:], files[1:], ("image", "document", "audio", "video"), strict=True):
         assert block == {"type": kind, "data": file.base64, "mime_type": file.mime_type}
-    assert result.answers["damaged"].noul == 0.02
-    assert result.answers["damaged"].confidence == 0.98
+    assert result.model == MODEL
+    assert result.answers["damaged"].noul == 0.004
+    assert result.answers["damaged"].confidence == 0.996
     assert result.answers["route"].probabilities == {"billing": 0.1, "shipping": 0.9}
     assert result.answers["severity"].score == 0.25
+    assert result.answers["severity"].confidence == 0.62
     assert result.answers["severity"].legend == {0: "Minor", 1: "Major"}
     assert result.usage == {"input_tokens": 17, "output_tokens": 0, "total_tokens": 17,
                             "input_tokens_by_modality": [{"modality": "text", "tokens": 7}]}

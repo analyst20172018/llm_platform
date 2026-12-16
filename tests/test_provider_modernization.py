@@ -19,7 +19,7 @@ from llm_platform.core.llm_handler import APIHandler
 from llm_platform.services.conversation import Conversation, Message
 
 
-GATEWAY = "qwen/qwen3-8-27b-uncensored"
+GATEWAY = "qwen/qwen4-35b-a3b-uncensored"
 
 
 def openai_response():
@@ -183,10 +183,42 @@ def test_claude_search_option_validation(options):
 
 def gateway_contract():
     return {"id": GATEWAY, "object": "model", "created": 0, "owned_by": "qwen",
+            "supported_parameters": ["include_reasoning", "max_completion_tokens", "max_tokens",
+                                     "parallel_tool_calls", "reasoning", "reasoning_effort",
+                                     "response_format", "seed", "stop", "structured_outputs",
+                                     "temperature", "tool_choice", "tools", "top_k", "top_p"],
             "capabilities": {"endpoints": ["chat"], "input_modalities": ["text"], "function_tools": True,
-                             "structured_output_modes": ["json_object", "json_schema"],
-                             "strict_json_schema": True},
-            "top_provider": {"max_completion_tokens": 4096}}
+                             "structured_output_modes": ["json_object"], "strict_json_schema": False},
+            "top_provider": {"max_completion_tokens": 65_536}}
+
+
+def test_wiro_qwen_catalog_and_defaults():
+    handler = APIHandler()
+    models = [m for m in handler.model_config.models() if m.adapter.startswith("Wiro")]
+    assert [m.name for m in models] == [GATEWAY]
+    model = models[0]
+    assert model.visible and model.adapter == "WiroGatewayAdapter"
+    assert model.inputs == model.outputs == ["text"]
+    assert model.context_window == 1_047_552
+    assert model.max_tokens == 65_536
+    assert model.reasoning_effort == ["low", "high", "xhigh"]
+    assert model.get_parameter("reasoning_effort")["default"] == "high"
+    assert handler._prepare_additional_parameters(GATEWAY, None) == {}
+    assert handler._prepare_additional_parameters(GATEWAY, {"thinking_enabled": False}) == {
+        "reasoning": {"enabled": False}
+    }
+
+
+def test_wiro_checks_optional_controls_and_json_mode():
+    contract = gateway_contract()
+    adapter = WiroGatewayAdapter()
+    for output in (True, {"type": "json_object"}):
+        parameters = {"structured_output": output}
+        adapter._validate_contract(GATEWAY, contract, None, parameters)
+        assert adapter._build_request_params(GATEWAY, parameters) == {"response_format": {"type": "json_object"}}
+    contract["supported_parameters"].remove("top_k")
+    with pytest.raises(ValueError, match="top_k"):
+        adapter._validate_contract(GATEWAY, contract, None, {"top_k": 20})
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -221,7 +253,9 @@ def test_wiro_gateway_discovery_auth_and_local_tool_roundtrip(monkeypatch, async
     # Use actual client constructors to exercise the gateway credential implementation.
     adapter._client = adapter.client.with_options(http_client=httpx.Client(transport=httpx.MockTransport(respond)))
     adapter._async_client = adapter.async_client.with_options(http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
-    params = {"max_tokens": 512, "tool_choice": "required"}
+    controls = {"temperature": 0.6, "top_p": 0.8, "top_k": 12, "seed": 7, "stop": ["END"],
+                "include_reasoning": True, "reasoning_effort": "low", "parallel_tool_calls": False}
+    params = {**controls, "max_tokens": 512, "tool_choice": "required", "thinking_enabled": True}
     if asynchronous:
         message = asyncio.run(handler.request_async(GATEWAY, "test", [local_lookup], additional_parameters=params))
     else:
@@ -233,8 +267,12 @@ def test_wiro_gateway_discovery_auth_and_local_tool_roundtrip(monkeypatch, async
     for request in requests:
         assert request.headers["authorization"] == "Bearer test-key" + (":secret" if secret else "")
         assert "x-nonce" not in request.headers and "x-signature" not in request.headers
-    assert payloads[0]["max_completion_tokens"] == 512
-    assert "max_tokens" not in payloads[0]
+    for payload in payloads:
+        assert payload["model"] == GATEWAY
+        assert payload["max_completion_tokens"] == 512
+        assert payload["reasoning"] == {"enabled": True}
+        assert "max_tokens" not in payload and "thinking_enabled" not in payload
+        assert {key: payload[key] for key in controls} == controls
     assert payloads[1]["tool_choice"] == "auto"
     assert payloads[1]["messages"][-1]["tool_call_id"] == "call_1"
     adapter.client.close()
@@ -245,8 +283,9 @@ def test_wiro_gateway_discovery_auth_and_local_tool_roundtrip(monkeypatch, async
     ({"endpoints": ["responses"]}, None, {}),
     ({"function_tools": False}, [local_lookup], {}),
     ({"structured_output_modes": []}, None, {"structured_output": True}),
-    ({"strict_json_schema": False}, None, {"structured_output": Answer}),
-    ({}, None, {"max_completion_tokens": 10000}),
+    ({}, None, {"structured_output": Answer}),
+    ({"structured_output_modes": ["json_schema"]}, None, {"structured_output": Answer}),
+    ({}, None, {"max_completion_tokens": 65_537}),
 ])
 def test_wiro_rejects_ineligible_contracts(change, functions, parameters):
     contract = gateway_contract()

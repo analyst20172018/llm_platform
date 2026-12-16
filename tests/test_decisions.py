@@ -15,7 +15,7 @@ from llm_platform.services.files import AudioFile
 
 MODELS = {
     "gpt-6-luna": "OpenAIDecisionAdapter",
-    "gemini-decision-1": "GoogleDecisionAdapter",
+    "gemini-decision-2": "GoogleDecisionAdapter",
     "jev-latest": "TypeSafeDecisionAdapter",
 }
 CHECK = {"urgent": NoulQuestion(instructions="Is it urgent?")}

@@ -1,8 +1,9 @@
-"""Opt-in Wiro Direct LLM Chat route, separate from the Run/Task API."""
+"""Wiro Direct LLM Chat route, separate from the Run/Task API."""
 
 import os
 
 from .openai_compatible_adapter import OpenAICompatibleAdapter
+from .json_output import response_format
 from .serializers import provider_dump
 
 
@@ -10,6 +11,10 @@ class WiroGatewayAdapter(OpenAICompatibleAdapter):
     BASE_URL = "https://llm.wiro.ai/v1"
     SUPPORTS_TOOLS = True
     JSON_OUTPUT_MODE = "json_schema"
+    OPTIONAL_CONTROLS = {
+        "temperature", "top_p", "top_k", "seed", "stop", "parallel_tool_calls",
+        "reasoning", "reasoning_effort", "include_reasoning",
+    }
 
     @staticmethod
     def _credential():
@@ -27,8 +32,8 @@ class WiroGatewayAdapter(OpenAICompatibleAdapter):
         from openai import AsyncOpenAI
         return AsyncOpenAI(base_url=self.BASE_URL, api_key=self._credential())
 
-    @staticmethod
-    def _validate_contract(model, contract, functions, parameters):
+    @classmethod
+    def _validate_contract(cls, model, contract, functions, parameters):
         """Fail before generation if authenticated discovery cannot confirm support."""
         data = provider_dump(contract)
         capabilities = data.get("capabilities") or {}
@@ -38,8 +43,12 @@ class WiroGatewayAdapter(OpenAICompatibleAdapter):
             raise ValueError(f"Wiro does not advertise text input for {model}")
         if functions and not capabilities.get("function_tools"):
             raise ValueError(f"Wiro does not advertise function tools for {model}")
+        controls = cls.OPTIONAL_CONTROLS.intersection(parameters)
+        unsupported = controls.difference(data.get("supported_parameters") or [])
+        if unsupported:
+            raise ValueError(f"Wiro does not advertise {', '.join(sorted(unsupported))} for {model}")
         if parameters.get("structured_output"):
-            mode = "json_object" if parameters["structured_output"] is True else "json_schema"
+            mode = response_format(parameters["structured_output"])["type"]
             if mode not in capabilities.get("structured_output_modes", []):
                 raise ValueError(f"Wiro does not advertise {mode} for {model}")
             if mode == "json_schema" and not capabilities.get("strict_json_schema"):
@@ -50,10 +59,15 @@ class WiroGatewayAdapter(OpenAICompatibleAdapter):
             raise ValueError(f"max_tokens exceeds Wiro's advertised limit for {model}")
 
     def _build_request_params(self, model, additional_parameters):
-        allowed = {"max_tokens", "max_completion_tokens", "tool_choice", "structured_output"}
-        if additional_parameters.keys() - allowed:
-            raise ValueError("Wiro gateway supports only token limits, local tools, and JSON output here")
-        parameters = super()._build_request_params(model, additional_parameters)
+        allowed = self.OPTIONAL_CONTROLS | {"max_tokens", "max_completion_tokens", "tool_choice", "structured_output"}
+        if unsupported := additional_parameters.keys() - allowed:
+            raise ValueError(f"Unsupported Wiro gateway parameters: {', '.join(sorted(unsupported))}")
+        # Wiro accepts these fields directly in the body, outside the SDK signature.
+        options = dict(additional_parameters)
+        extra = {key: options.pop(key) for key in ("top_k", "reasoning", "include_reasoning") if key in options}
+        parameters = super()._build_request_params(model, options)
+        if extra:
+            parameters["extra_body"] = extra
         if "max_tokens" in parameters:
             parameters["max_completion_tokens"] = parameters.pop("max_tokens")
         return parameters

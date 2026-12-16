@@ -137,7 +137,7 @@ print(result.content)
 
 ### Decision models
 
-`APIHandler.decide()` and `await APIHandler.decide_async()` evaluate named questions against input supplied for that call. Use `gpt-6-luna` (OpenAI), `gemini-decision-1` (Google), or `jev-latest` (TypeSafe). Each supports yes/no probabilities, choices, and rubric scores. The decision result is independent of the handler's chat history.
+`APIHandler.decide()` and `await APIHandler.decide_async()` evaluate named questions against input supplied for that call. Use `gpt-6-luna` (OpenAI), `gemini-decision-2` (Google), or `jev-latest` (TypeSafe). Each supports yes/no probabilities, choices, and rubric scores. The decision result is independent of the handler's chat history.
 
 ```python
 from llm_platform.core.llm_handler import APIHandler
@@ -162,6 +162,8 @@ elif queue.type == "refusal":
 ```
 
 Read a yes/no answer's `.noul` for the probability of yes. A score answer carries a fractional `.score`, per-level probabilities, and a `.legend` keyed by integer level. Confidence is provider-reported and may be absent. Token counts are available in `result.usage`.
+
+Gemini Decision 2 can return `noul` values from 0 to 1 inclusive. Its `score` confidence reflects how closely the predicted levels cluster around the score. [Recalibrate existing thresholds](https://aistudio.google.com/docs/decisions-api#calibration-migration) on labeled examples when switching models.
 
 Pass local attachments with `files=[...]`. Set `input=None` for a files-only request. All three support text files and images. Google also accepts local PDFs, audio, and video. Jev supports `BoxQuestion` for locating an object in a PNG or JPEG. List models for a decision picker with `handler.model_config.models(operation="decision")`.
 
