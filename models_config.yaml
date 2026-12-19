@@ -446,8 +446,8 @@ models:
         request_key: reasoning.effort
     visible: true
 
-  - name: gemini-4-hydrogen
-    display_name: Gemini 4 Hydrogen
+  - name: gemini-helium
+    display_name: Gemini Helium
     adapter: GoogleAdapter
     uses_thinking_level: true
     pricing:
@@ -775,45 +775,6 @@ models:
     visible: false
 
   
-  # Venice.ai catalog metadata checked against /api/v1/models on 2026-10-20.
-  - &venice_abliterated_large_v2
-    name: abliteration-abliterated-model-large-v2
-    display_name: Abliterated Large V2 (Venice)
-    adapter: VeniceAdapter
-    pricing:
-      input: 3 # USD/1M tokens
-      cached_input: 0.3
-      output: 5
-    context_window: 1_000_000
-    inputs: [text]
-    outputs: [text]
-    additional_parameters:
-      max_tokens:
-        <<: *param_max_tokens
-        default: 32_768
-      function_calling: *param_function_calling
-      structured_output: *param_structured_output
-      tool_choice: *param_tool_choice
-      temperature: &venice_temperature
-        type: float
-        ui: input
-        send_default: false
-      top_p: &venice_top_p
-        type: float
-        ui: input
-        send_default: false
-      venice_parameters: &param_venice_parameters
-        type: object
-        ui: hidden
-        send_default: false
-    visible: true
-
-  # Accept the shorter user-facing name without sending an invalid API model ID.
-  - <<: *venice_abliterated_large_v2
-    name: abliterated-model-large-v2
-    api_model: abliteration-abliterated-model-large-v2
-    visible: false
-
   - name: obliteratus-kimi-k3-1-pro
     display_name: Obliteratus Kimi K3.1 Pro
     adapter: VeniceAdapter
